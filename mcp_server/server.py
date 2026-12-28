@@ -5,10 +5,16 @@ TrendRadar MCP Server - FastMCP 2.0 实现
 支持 stdio 和 HTTP 两种传输模式。
 """
 
+import asyncio
+import builtins
 import json
+import os
+import sys
+from functools import partial
 from typing import List, Optional, Dict
 
 from fastmcp import FastMCP
+from starlette.middleware import Middleware
 
 from .tools.data_query import DataQueryTools
 from .tools.analytics import AnalyticsTools
@@ -17,6 +23,7 @@ from .tools.config_mgmt import ConfigManagementTools
 from .tools.system import SystemManagementTools
 from .utils.date_parser import DateParser
 from .utils.errors import MCPError
+from .utils.http_guard import HttpGuard, is_loopback_host
 
 
 # 创建 FastMCP 2.0 应用
@@ -144,7 +151,7 @@ async def get_latest_news(
     **注意**：如果用户询问"为什么只显示了部分"，说明他们需要完整数据
     """
     tools = _get_tools()
-    result = tools['data'].get_latest_news(platforms=platforms, limit=limit, include_url=include_url)
+    result = await asyncio.to_thread(tools['data'].get_latest_news, platforms=platforms, limit=limit, include_url=include_url)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -169,7 +176,7 @@ async def get_trending_topics(
         JSON格式的关注词频率统计列表
     """
     tools = _get_tools()
-    result = tools['data'].get_trending_topics(top_n=top_n, mode=mode)
+    result = await asyncio.to_thread(tools['data'].get_trending_topics, top_n=top_n, mode=mode)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -212,7 +219,7 @@ async def get_news_by_date(
     **注意**：如果用户询问"为什么只显示了部分"，说明他们需要完整数据
     """
     tools = _get_tools()
-    result = tools['data'].get_news_by_date(
+    result = await asyncio.to_thread(tools['data'].get_news_by_date,
         date_query=date_query,
         platforms=platforms,
         limit=limit,
@@ -275,7 +282,7 @@ async def analyze_topic_trend(
         2. analyze_topic_trend(topic="特斯拉", analysis_type="lifecycle", date_range=...)
     """
     tools = _get_tools()
-    result = tools['analytics'].analyze_topic_trend_unified(
+    result = await asyncio.to_thread(tools['analytics'].analyze_topic_trend_unified,
         topic=topic,
         analysis_type=analysis_type,
         date_range=date_range,
@@ -321,7 +328,7 @@ async def analyze_data_insights(
         - analyze_data_insights(insight_type="keyword_cooccur", min_frequency=5, top_n=15)
     """
     tools = _get_tools()
-    result = tools['analytics'].analyze_data_insights_unified(
+    result = await asyncio.to_thread(tools['analytics'].analyze_data_insights_unified,
         insight_type=insight_type,
         topic=topic,
         date_range=date_range,
@@ -384,7 +391,7 @@ async def analyze_sentiment(
     - 仅在用户明确要求"总结"或"挑重点"时才进行筛选
     """
     tools = _get_tools()
-    result = tools['analytics'].analyze_sentiment(
+    result = await asyncio.to_thread(tools['analytics'].analyze_sentiment,
         topic=topic,
         platforms=platforms,
         date_range=date_range,
@@ -422,7 +429,7 @@ async def find_similar_news(
     - 仅在用户明确要求"总结"或"挑重点"时才进行筛选
     """
     tools = _get_tools()
-    result = tools['analytics'].find_similar_news(
+    result = await asyncio.to_thread(tools['analytics'].find_similar_news,
         reference_title=reference_title,
         threshold=threshold,
         limit=limit,
@@ -450,7 +457,7 @@ async def generate_summary_report(
         JSON格式的摘要报告，包含Markdown格式内容
     """
     tools = _get_tools()
-    result = tools['analytics'].generate_summary_report(
+    result = await asyncio.to_thread(tools['analytics'].generate_summary_report,
         report_type=report_type,
         date_range=date_range
     )
@@ -525,7 +532,7 @@ async def search_news(
     - 仅在用户明确要求"总结"或"挑重点"时才进行筛选
     """
     tools = _get_tools()
-    result = tools['search'].search_news_unified(
+    result = await asyncio.to_thread(tools['search'].search_news_unified,
         query=query,
         search_mode=search_mode,
         date_range=date_range,
@@ -572,7 +579,7 @@ async def search_related_news_history(
     - 仅在用户明确要求"总结"或"挑重点"时才进行筛选
     """
     tools = _get_tools()
-    result = tools['search'].search_related_news_history(
+    result = await asyncio.to_thread(tools['search'].search_related_news_history,
         reference_text=reference_text,
         time_preset=time_preset,
         threshold=threshold,
@@ -603,7 +610,7 @@ async def get_current_config(
         JSON格式的配置信息
     """
     tools = _get_tools()
-    result = tools['config'].get_current_config(section=section)
+    result = await asyncio.to_thread(tools['config'].get_current_config, section=section)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -618,7 +625,7 @@ async def get_system_status() -> str:
         JSON格式的系统状态信息
     """
     tools = _get_tools()
-    result = tools['system'].get_system_status()
+    result = await asyncio.to_thread(tools['system'].get_system_status)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -653,7 +660,7 @@ async def trigger_crawl(
         - 使用默认平台: trigger_crawl()  # 爬取config.yaml中配置的所有平台
     """
     tools = _get_tools()
-    result = tools['system'].trigger_crawl(platforms=platforms, save_to_local=save_to_local, include_url=include_url)
+    result = await asyncio.to_thread(tools['system'].trigger_crawl, platforms=platforms, save_to_local=save_to_local, include_url=include_url)
     return json.dumps(result, ensure_ascii=False, indent=2)
 
 
@@ -662,7 +669,7 @@ async def trigger_crawl(
 def run_server(
     project_root: Optional[str] = None,
     transport: str = 'stdio',
-    host: str = '0.0.0.0',
+    host: str = '127.0.0.1',
     port: int = 3333
 ):
     """
@@ -671,9 +678,19 @@ def run_server(
     Args:
         project_root: 项目根目录路径
         transport: 传输模式，'stdio' 或 'http'
-        host: HTTP模式的监听地址，默认 0.0.0.0
+        host: HTTP模式的监听地址，默认 127.0.0.1（监听其他地址时必须设置环境变量 MCP_AUTH_TOKEN）
         port: HTTP模式的监听端口，默认 3333
     """
+    auth_token = os.environ.get("MCP_AUTH_TOKEN", "").strip()
+    if transport == 'http' and not auth_token and not is_loopback_host(host):
+        raise SystemExit(
+            f"错误：监听 {host} 时必须设置环境变量 MCP_AUTH_TOKEN（客户端使用 Authorization: Bearer <token>）\n"
+            f"Error: MCP_AUTH_TOKEN must be set to listen on {host}"
+        )
+
+    # stdio 模式下 stdout 专用于 MCP 协议，启动信息统一输出到 stderr
+    print = partial(builtins.print, file=sys.stderr)
+
     # 初始化工具实例
     _get_tools(project_root)
 
@@ -733,7 +750,8 @@ def run_server(
             transport='http',
             host=host,
             port=port,
-            path='/mcp'  # HTTP 端点路径
+            path='/mcp',  # HTTP 端点路径
+            middleware=[Middleware(HttpGuard, token=auth_token)]
         )
     else:
         raise ValueError(f"不支持的传输模式: {transport}")
@@ -757,8 +775,8 @@ if __name__ == '__main__':
     )
     parser.add_argument(
         '--host',
-        default='0.0.0.0',
-        help='HTTP模式的监听地址，默认 0.0.0.0'
+        default='127.0.0.1',
+        help='HTTP模式的监听地址，默认 127.0.0.1（其他地址需要设置 MCP_AUTH_TOKEN）'
     )
     parser.add_argument(
         '--port',

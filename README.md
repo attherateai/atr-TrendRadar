@@ -1206,11 +1206,11 @@ frequency_words.txt 文件增加了一个【必须词】功能，使用 + 号
 
    2. **订阅主题**（选择一个难猜的名称）：
       ```
-      建议格式：trendradar-{你的名字缩写}-{随机数字}
+      建议格式：trendradar-{16 位以上的随机字母和数字}
    
       不能使用中文
       
-      ✅ 好例子：trendradar-zs-8492
+      ✅ 好例子：trendradar-k7Qm2xVt9RbLw4Zc（请自行生成）
       ❌ 坏例子：news、alerts（太容易被猜到）
       ```
 
@@ -1279,7 +1279,7 @@ frequency_words.txt 文件增加了一个【必须词】功能，使用 + 号
    <details>
    <summary><strong>Q2: Topic 名称真的安全吗？</strong></summary>
 
-   如果你选择随机的、足够长的名称（如 `trendradar-zs-8492-news`），暴力破解几乎不可能：
+   如果你选择随机的、足够长的名称（如 `trendradar-k7Qm2xVt9RbLw4Zc`），暴力破解几乎不可能：
    - ntfy 有严格的速率限制（1 秒 1 次请求）
    - 64 个字符选择（A-Z, a-z, 0-9, _, -）
    - 10 位随机字符串有 64^10 种可能性（需要数年才能破解）
@@ -2348,6 +2348,8 @@ docker-compose up -d
 docker ps | grep trend-radar
 ```
 
+> 🔑 容器内的 MCP 服务需要访问令牌：启动前在 `docker/.env` 中设置 `MCP_AUTH_TOKEN`（可用 `openssl rand -hex 32` 生成），未设置时服务不会启动。
+
 **单独启动 MCP 服务**：
 
 ```bash
@@ -2356,6 +2358,7 @@ docker run -d --name trend-radar-mcp \
   -v ./config:/app/config:ro \
   -v ./output:/app/output:ro \
   -e TZ=Asia/Shanghai \
+  -e MCP_AUTH_TOKEN=your_token \
   wantcat/trendradar-mcp:latest
 ```
 
@@ -2363,7 +2366,7 @@ docker run -d --name trend-radar-mcp \
 
 ```bash
 # 检查 MCP 服务是否正常运行
-curl http://127.0.0.1:3333/mcp
+curl -H "Authorization: Bearer your_token" http://127.0.0.1:3333/mcp
 
 # 查看 MCP 服务日志
 docker logs -f trend-radar-mcp
@@ -2378,6 +2381,7 @@ MCP 服务启动后，在 Claude Desktop、Cherry Studio、Cursor 等客户端�
   "mcpServers": {
     "trendradar": {
       "url": "http://127.0.0.1:3333/mcp",
+      "headers": { "Authorization": "Bearer your_token" },
       "description": "TrendRadar 新闻热点分析"
     }
   }
@@ -3127,6 +3131,8 @@ MCP Inspector 是官方调试工具，用于测试 MCP 连接：
 #### HTTP 模式
 
 **服务地址**：`http://localhost:3333/mcp`
+
+默认只监听本机（`127.0.0.1`），不需要令牌。需要从其他设备访问时，启动前设置环境变量 `MCP_HOST=0.0.0.0` 和 `MCP_AUTH_TOKEN`，并在客户端配置请求头 `Authorization: Bearer <token>`。
 
 **基本配置模板**：
 ```json
