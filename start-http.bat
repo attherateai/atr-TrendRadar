@@ -15,11 +15,14 @@ if not exist ".venv\Scripts\python.exe" (
     exit /b 1
 )
 
-echo [模式] HTTP (适合远程访问)
+REM 默认只监听本机。需要远程访问时设置 MCP_HOST=0.0.0.0，并且必须设置 MCP_AUTH_TOKEN
+if "%MCP_HOST%"=="" set "MCP_HOST=127.0.0.1"
+
+echo [模式] HTTP (监听 %MCP_HOST%)
 echo [地址] http://localhost:3333/mcp
 echo [提示] 按 Ctrl+C 停止服务
 echo.
 
-uv run python -m mcp_server.server --transport http --host 0.0.0.0 --port 3333
+uv run python -m mcp_server.server --transport http --host %MCP_HOST% --port 3333
 
 pause

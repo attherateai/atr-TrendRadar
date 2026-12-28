@@ -1169,11 +1169,11 @@ frequency_words.txt file added **required word** feature, using + sign
 
    2. **Subscribe to Topic** (choose a hard-to-guess name):
       ```
-      Suggested format: trendradar-{your initials}-{random numbers}
+      Suggested format: trendradar-{at least 16 random letters and digits}
 
       Cannot use Chinese
 
-      ✅ Good example: trendradar-zs-8492
+      ✅ Good example: trendradar-k7Qm2xVt9RbLw4Zc (generate your own)
       ❌ Bad example: news, alerts (too easy to guess)
       ```
 
@@ -1242,7 +1242,7 @@ frequency_words.txt file added **required word** feature, using + sign
    <details>
    <summary><strong>Q2: Is the Topic name really secure?</strong></summary>
 
-   If you choose a random, sufficiently long name (like `trendradar-zs-8492-news`), brute force is nearly impossible:
+   If you choose a random, sufficiently long name (like `trendradar-k7Qm2xVt9RbLw4Zc`), brute force is nearly impossible:
    - ntfy has strict rate limiting (1 request/second)
    - 64 character choices (A-Z, a-z, 0-9, _, -)
    - 10 random characters have 64^10 possibilities (would take years to crack)
@@ -2321,6 +2321,8 @@ docker-compose up -d
 docker ps | grep trend-radar
 ```
 
+> 🔑 The MCP service in the container needs an access token: set `MCP_AUTH_TOKEN` in `docker/.env` before starting (for example from `openssl rand -hex 32`). Without it the service does not start.
+
 **Start MCP Service Separately**:
 
 ```bash
@@ -2329,6 +2331,7 @@ docker run -d --name trend-radar-mcp \
   -v ./config:/app/config:ro \
   -v ./output:/app/output:ro \
   -e TZ=Asia/Shanghai \
+  -e MCP_AUTH_TOKEN=your_token \
   wantcat/trendradar-mcp:latest
 ```
 
@@ -2336,7 +2339,7 @@ docker run -d --name trend-radar-mcp \
 
 ```bash
 # Check if MCP service is running properly
-curl http://127.0.0.1:3333/mcp
+curl -H "Authorization: Bearer your_token" http://127.0.0.1:3333/mcp
 
 # View MCP service logs
 docker logs -f trend-radar-mcp
@@ -2351,6 +2354,7 @@ After MCP service starts, configure in Claude Desktop, Cherry Studio, Cursor, et
   "mcpServers": {
     "trendradar": {
       "url": "http://127.0.0.1:3333/mcp",
+      "headers": { "Authorization": "Bearer your_token" },
       "description": "TrendRadar News Trending Analysis"
     }
   }
@@ -3112,6 +3116,8 @@ Any client supporting Model Context Protocol can connect to TrendRadar:
 #### HTTP Mode
 
 **Service Address**: `http://localhost:3333/mcp`
+
+By default the server only listens on this machine (`127.0.0.1`) and needs no token. To reach it from other devices, set the environment variables `MCP_HOST=0.0.0.0` and `MCP_AUTH_TOKEN` before starting, and add the header `Authorization: Bearer <token>` in the client.
 
 **Basic Config Template**:
 ```json

@@ -5,13 +5,14 @@
 """
 
 import re
+import sys
 from collections import Counter
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Dict, List, Optional, Tuple
 
 from ..services.data_service import DataService
-from ..utils.validators import validate_keyword, validate_limit
+from ..utils.validators import validate_keyword, validate_limit, validate_platforms
 from ..utils.errors import MCPError, InvalidParameterError, DataNotFoundError
 
 
@@ -96,6 +97,8 @@ class SearchTools:
 
             limit = validate_limit(limit, default=50)
             threshold = max(0.0, min(1.0, threshold))
+            if platforms:
+                platforms = validate_platforms(platforms)
 
             # 处理日期范围
             if date_range:
@@ -452,7 +455,7 @@ class SearchTools:
         """
         # 移除URL和特殊字符
         text = re.sub(r'http[s]?://\S+', '', text)
-        text = re.sub(r'\[.*?\]', '', text)  # 移除方括号内容
+        text = re.sub(r'\[[^\[\]]*\]', '', text)  # 移除方括号内容
 
         # 使用正则表达式分词（中文和英文）
         words = re.findall(r'[\w]+', text)
@@ -626,7 +629,7 @@ class SearchTools:
                     pass
                 except Exception as e:
                     # 记录错误但继续处理其他日期
-                    print(f"Warning: 处理日期 {current_date.strftime('%Y-%m-%d')} 时出错: {e}")
+                    print(f"Warning: 处理日期 {current_date.strftime('%Y-%m-%d')} 时出错: {e}", file=sys.stderr)
 
                 # 移动到下一天
                 current_date += timedelta(days=1)

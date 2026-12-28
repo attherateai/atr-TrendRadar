@@ -4,7 +4,7 @@
 提供txt格式新闻数据和YAML配置文件的解析功能。
 """
 
-import re
+import sys
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
 from datetime import datetime
@@ -12,6 +12,7 @@ from datetime import datetime
 import yaml
 
 from ..utils.errors import FileParseError, DataNotFoundError
+from ..utils.news_text import FAILED_IDS_HEADER, clean_title, normalize_url
 from .cache_service import get_cache
 
 
@@ -46,11 +47,7 @@ class ParserService:
         Returns:
             清理后的标题
         """
-        # 移除多余空白
-        title = re.sub(r'\s+', ' ', title)
-        # 移除特殊字符
-        title = title.strip()
-        return title
+        return clean_title(title)
 
     def parse_txt_file(self, file_path: Path) -> Tuple[Dict, Dict]:
         """
@@ -79,7 +76,7 @@ class ParserService:
                 sections = content.split("\n\n")
 
                 for section in sections:
-                    if not section.strip() or "==== 以下ID请求失败 ====" in section:
+                    if not section.strip() or section.strip().startswith(FAILED_IDS_HEADER):
                         continue
 
                     lines = section.strip().split("\n")
@@ -116,14 +113,14 @@ class ParserService:
                                 if " [MOBILE:" in title_part:
                                     title_part, mobile_part = title_part.rsplit(" [MOBILE:", 1)
                                     if mobile_part.endswith("]"):
-                                        mobile_url = mobile_part[:-1]
+                                        mobile_url = normalize_url(mobile_part[:-1])
 
                                 # 提取 URL
                                 url = ""
                                 if " [URL:" in title_part:
                                     title_part, url_part = title_part.rsplit(" [URL:", 1)
                                     if url_part.endswith("]"):
-                                        url = url_part[:-1]
+                                        url = normalize_url(url_part[:-1])
 
                                 title = self.clean_title(title_part.strip())
                                 ranks = [rank] if rank is not None else [1]
@@ -180,7 +177,7 @@ class ParserService:
         """
         # 生成缓存键
         date_str = self.get_date_folder_name(date)
-        platform_key = ','.join(sorted(platform_ids)) if platform_ids else 'all'
+        platform_key = sorted(set(platform_ids)) if platform_ids else 'all'
         cache_key = f"read_all_titles:{date_str}:{platform_key}"
 
         # 尝试从缓存获取
@@ -244,7 +241,7 @@ class ParserService:
 
             except Exception as e:
                 # 忽略单个文件的解析错误，继续处理其他文件
-                print(f"Warning: 解析文件 {txt_file} 失败: {e}")
+                print(f"Warning: 解析文件 {txt_file} 失败: {e}", file=sys.stderr)
                 continue
 
         if not all_titles:

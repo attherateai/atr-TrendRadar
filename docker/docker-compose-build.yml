@@ -75,3 +75,5 @@ services:
 
     environment:
       - TZ=Asia/Shanghai
+      # 访问令牌（必填，未设置时 MCP 服务不会启动）
+      - MCP_AUTH_TOKEN=${MCP_AUTH_TOKEN:-}

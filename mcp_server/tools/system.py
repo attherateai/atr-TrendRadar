@@ -4,12 +4,19 @@
 实现系统状态查询和爬虫触发功能。
 """
 
+import sys
 from pathlib import Path
+from threading import Lock
 from typing import Dict, List, Optional
 
 from ..services.data_service import DataService
 from ..utils.validators import validate_platforms
 from ..utils.errors import MCPError, CrawlTaskError
+from ..utils.news_text import FAILED_IDS_HEADER, clean_title, normalize_url
+
+
+# 同一时间只允许一个爬取任务
+_crawl_lock = Lock()
 
 
 class SystemManagementTools:
@@ -86,6 +93,12 @@ class SystemManagementTools:
             >>> result = tools.trigger_crawl(platforms=['zhihu'], save_to_local=True)
             >>> print(result['saved_files'])
         """
+        if not _crawl_lock.acquire(blocking=False):
+            return {
+                "success": False,
+                "error": CrawlTaskError("已有爬取任务正在运行").to_dict()
+            }
+
         try:
             import json
             import time
@@ -140,7 +153,7 @@ class SystemManagementTools:
                 else:
                     ids.append(platform["id"])
 
-            print(f"开始临时爬取，平台: {[p.get('name', p['id']) for p in target_platforms]}")
+            print(f"开始临时爬取，平台: {[p.get('name', p['id']) for p in target_platforms]}", file=sys.stderr)
 
             # 爬取数据
             results = {}
@@ -182,17 +195,17 @@ class SystemManagementTools:
 
                         status = data_json.get("status", "未知")
                         if status not in ["success", "cache"]:
-                            raise ValueError(f"响应状态异常: {status}")
+                            raise ValueError(f"响应状态异常: {status!r}")
 
                         status_info = "最新数据" if status == "success" else "缓存数据"
-                        print(f"获取 {id_value} 成功（{status_info}）")
+                        print(f"获取 {id_value} 成功（{status_info}）", file=sys.stderr)
 
                         # 解析数据
                         results[id_value] = {}
                         for index, item in enumerate(data_json.get("items", []), 1):
                             title = item["title"]
-                            url_link = item.get("url", "")
-                            mobile_url = item.get("mobileUrl", "")
+                            url_link = normalize_url(item.get("url", ""))
+                            mobile_url = normalize_url(item.get("mobileUrl", ""))
 
                             if title in results[id_value]:
                                 results[id_value][title]["ranks"].append(index)
@@ -209,10 +222,10 @@ class SystemManagementTools:
                         retries += 1
                         if retries <= max_retries:
                             wait_time = random.uniform(3, 5)
-                            print(f"请求 {id_value} 失败: {e}. {wait_time:.2f}秒后重试...")
+                            print(f"请求 {id_value} 失败: {e}. {wait_time:.2f}秒后重试...", file=sys.stderr)
                             time.sleep(wait_time)
                         else:
-                            print(f"请求 {id_value} 失败: {e}")
+                            print(f"请求 {id_value} 失败: {e}", file=sys.stderr)
                             failed_ids.append(id_value)
 
                 # 请求间隔
@@ -260,17 +273,8 @@ class SystemManagementTools:
             # 如果需要持久化，调用保存逻辑
             if save_to_local:
                 try:
-                    import re
-
-                    # 辅助函数：清理标题
-                    def clean_title(title: str) -> str:
-                        """清理标题中的特殊字符"""
-                        if not isinstance(title, str):
-                            title = str(title)
-                        cleaned_title = title.replace("\n", " ").replace("\r", " ")
-                        cleaned_title = re.sub(r"\s+", " ", cleaned_title)
-                        cleaned_title = cleaned_title.strip()
-                        return cleaned_title
+                    if not any(results.values()):
+                        raise ValueError("没有可保存的数据")
 
                     # 辅助函数：创建目录
                     def ensure_directory_exists(directory: str):
@@ -291,8 +295,12 @@ class SystemManagementTools:
                     ensure_directory_exists(str(html_dir))
                     html_file_path = html_dir / f"{time_filename}.html"
 
+                    # 不覆盖定时爬虫在同一分钟写入的文件
+                    if txt_file_path.exists() or html_file_path.exists():
+                        raise FileExistsError("这一分钟的数据文件已存在，请稍后再试")
+
                     # 保存 txt 文件（按照 main.py 的格式）
-                    with open(txt_file_path, "w", encoding="utf-8") as f:
+                    with open(txt_file_path, "x", encoding="utf-8") as f:
                         for id_value, title_data in results.items():
                             # id | name 或 id
                             name = id_to_name.get(id_value)
@@ -330,18 +338,18 @@ class SystemManagementTools:
                             f.write("\n")
 
                         if failed_ids:
-                            f.write("==== 以下ID请求失败 ====\n")
+                            f.write(f"{FAILED_IDS_HEADER}\n")
                             for id_value in failed_ids:
                                 f.write(f"{id_value}\n")
 
                     # 保存 html 文件（简化版）
                     html_content = self._generate_simple_html(results, id_to_name, failed_ids, now)
-                    with open(html_file_path, "w", encoding="utf-8") as f:
+                    with open(html_file_path, "x", encoding="utf-8") as f:
                         f.write(html_content)
 
-                    print(f"数据已保存到:")
-                    print(f"  TXT: {txt_file_path}")
-                    print(f"  HTML: {html_file_path}")
+                    print(f"数据已保存到:", file=sys.stderr)
+                    print(f"  TXT: {txt_file_path}", file=sys.stderr)
+                    print(f"  HTML: {html_file_path}", file=sys.stderr)
 
                     result["saved_files"] = {
                         "txt": str(txt_file_path),
@@ -350,7 +358,8 @@ class SystemManagementTools:
                     result["note"] = "数据已持久化到 output 文件夹"
 
                 except Exception as e:
-                    print(f"保存文件失败: {e}")
+                    print(f"保存文件失败: {e}", file=sys.stderr)
+                    result["saved_to_local"] = False
                     result["save_error"] = str(e)
                     result["note"] = "爬取成功但保存失败，数据仅在内存中"
             else:
@@ -365,14 +374,16 @@ class SystemManagementTools:
             }
         except Exception as e:
             import traceback
+            traceback.print_exc(file=sys.stderr)
             return {
                 "success": False,
                 "error": {
                     "code": "INTERNAL_ERROR",
-                    "message": str(e),
-                    "traceback": traceback.format_exc()
+                    "message": str(e)
                 }
             }
+        finally:
+            _crawl_lock.release()
 
     def _generate_simple_html(self, results: Dict, id_to_name: Dict, failed_ids: List, now) -> str:
         """生成简化的 HTML 报告"""
