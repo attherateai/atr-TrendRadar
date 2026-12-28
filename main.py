@@ -4,6 +4,7 @@ import json
 import os
 import random
 import re
+import ssl
 import time
 import webbrowser
 import smtplib
@@ -423,8 +424,30 @@ def clean_title(title: str) -> str:
         title = str(title)
     cleaned_title = title.replace("\n", " ").replace("\r", " ")
     cleaned_title = re.sub(r"\s+", " ", cleaned_title)
+    # 标题中不允许出现 txt 存储格式的字段标记，并限制长度
+    cleaned_title = re.sub(r"\[(URL|MOBILE):", r"［\1:", cleaned_title[:500])
     cleaned_title = cleaned_title.strip()
     return cleaned_title
+
+
+def normalize_url(url) -> str:
+    """只接受 http(s) 链接，并对会影响消息格式的字符做百分号编码；无效时返回空字符串"""
+    if not isinstance(url, str):
+        return ""
+    url = url.strip()
+    if not re.match(r"https?://[^/]", url, re.IGNORECASE) or re.search(
+        r"[\s\x00-\x1f\x7f]", url
+    ):
+        return ""
+    return re.sub(r"[<>\"'|()\[\]\\`]", lambda m: f"%{ord(m.group()):02X}", url)
+
+
+def describe_error(e: Exception) -> str:
+    """返回可写入日志的异常描述：只含类型，不含可能带有密钥的请求地址"""
+    reason = getattr(e.args[0], "reason", None) if e.args else None
+    if isinstance(reason, Exception):
+        return f"{type(e).__name__} ({type(reason).__name__})"
+    return type(e).__name__
 
 
 def ensure_directory_exists(directory: str):
@@ -508,6 +531,18 @@ def html_escape(text: str) -> str:
         .replace('"', "&quot;")
         .replace("'", "&#x27;")
     )
+
+
+def markdown_escape(text: str) -> str:
+    """将方括号和尖括号换成全角字符，避免标题被解析为链接、图片或标签"""
+    return text.translate(str.maketrans("[]<>", "［］＜＞"))
+
+
+def slack_escape(text: str) -> str:
+    """Slack mrkdwn 转义"""
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    # 避免被 convert_markdown_to_mrkdwn 当作链接
+    return text.replace("](", "] (")
 
 
 # === 推送记录管理 ===
@@ -710,8 +745,8 @@ class DataFetcher:
                         if title is None or isinstance(title, float) or not str(title).strip():
                             continue
                         title = str(title).strip()
-                        url = item.get("url", "")
-                        mobile_url = item.get("mobileUrl", "")
+                        url = normalize_url(item.get("url", ""))
+                        mobile_url = normalize_url(item.get("mobileUrl", ""))
 
                         if title in results[id_value]:
                             results[id_value][title]["ranks"].append(index)
@@ -897,7 +932,9 @@ def parse_file_titles(file_path: Path) -> Tuple[Dict, Dict]:
         sections = content.split("\n\n")
 
         for section in sections:
-            if not section.strip() or "==== 以下ID请求失败 ====" in section:
+            if not section.strip() or section.strip().startswith(
+                "==== 以下ID请求失败 ===="
+            ):
                 continue
 
             lines = section.strip().split("\n")
@@ -933,14 +970,14 @@ def parse_file_titles(file_path: Path) -> Tuple[Dict, Dict]:
                         if " [MOBILE:" in title_part:
                             title_part, mobile_part = title_part.rsplit(" [MOBILE:", 1)
                             if mobile_part.endswith("]"):
-                                mobile_url = mobile_part[:-1]
+                                mobile_url = normalize_url(mobile_part[:-1])
 
                         # 提取 URL
                         url = ""
                         if " [URL:" in title_part:
                             title_part, url_part = title_part.rsplit(" [URL:", 1)
                             if url_part.endswith("]"):
-                                url = url_part[:-1]
+                                url = normalize_url(url_part[:-1])
 
                         title = clean_title(title_part.strip())
                         ranks = [rank] if rank is not None else [1]
@@ -1719,6 +1756,12 @@ def format_title_for_platform(
     link_url = title_data["mobile_url"] or title_data["url"]
 
     cleaned_title = clean_title(title_data["title"])
+    if platform in ("feishu", "dingtalk", "wework", "bark", "ntfy"):
+        cleaned_title = markdown_escape(cleaned_title)
+    elif platform == "telegram":
+        cleaned_title = html_escape(cleaned_title)
+    elif platform == "slack":
+        cleaned_title = slack_escape(cleaned_title)
 
     if platform == "feishu":
         if link_url:
@@ -1789,7 +1832,7 @@ def format_title_for_platform(
 
     elif platform == "telegram":
         if link_url:
-            formatted_title = f'<a href="{link_url}">{html_escape(cleaned_title)}</a>'
+            formatted_title = f'<a href="{html_escape(link_url)}">{cleaned_title}</a>'
         else:
             formatted_title = cleaned_title
 
@@ -4068,7 +4111,7 @@ def send_to_feishu(
                 )
                 return False
         except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{describe_error(e)}")
             return False
 
     print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
@@ -4147,7 +4190,7 @@ def send_to_dingtalk(
                 )
                 return False
         except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{describe_error(e)}")
             return False
 
     print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
@@ -4279,7 +4322,7 @@ def send_to_wework(
                 )
                 return False
         except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{describe_error(e)}")
             return False
 
     print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
@@ -4355,7 +4398,7 @@ def send_to_telegram(
                 )
                 return False
         except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{describe_error(e)}")
             return False
 
     print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
@@ -4455,11 +4498,16 @@ TrendRadar 热点分析报告
                 server = smtplib.SMTP(smtp_server, smtp_port, timeout=30)
                 server.set_debuglevel(0)  # 设为1可以查看详细调试信息
                 server.ehlo()
-                server.starttls()
+                server.starttls(context=ssl.create_default_context())
                 server.ehlo()
             else:
                 # SSL 模式
-                server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=30)
+                server = smtplib.SMTP_SSL(
+                    smtp_server,
+                    smtp_port,
+                    timeout=30,
+                    context=ssl.create_default_context(),
+                )
                 server.set_debuglevel(0)
                 server.ehlo()
 
@@ -4543,6 +4591,9 @@ def send_to_ntfy(
     if not base_url.startswith(("http://", "https://")):
         base_url = f"https://{base_url}"
     url = f"{base_url}/{topic}"
+
+    if not token and "ntfy.sh" in base_url and len(topic) < 24:
+        print(f"警告：{log_prefix} 使用公共服务器且未配置令牌，主题名称相当于密码，建议改用 24 位以上的随机名称")
 
     proxies = None
     if proxy_url:
@@ -4643,9 +4694,9 @@ def send_to_ntfy(
         except requests.exceptions.ReadTimeout:
             print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次读取超时 [{report_type}]")
         except requests.exceptions.ConnectionError as e:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接错误 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次连接错误 [{report_type}]：{describe_error(e)}")
         except Exception as e:
-            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送异常 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {actual_batch_num}/{total_batches} 批次发送异常 [{report_type}]：{describe_error(e)}")
 
     # 判断整体发送是否成功
     if success_count == total_batches:
@@ -4684,7 +4735,7 @@ def send_to_bark(
     device_key = parsed_url.path.strip('/').split('/')[0] if parsed_url.path else None
 
     if not device_key:
-        print(f"{log_prefix} URL 格式错误，无法提取 device_key: {bark_url}")
+        print(f"{log_prefix} URL 格式错误，无法提取 device_key")
         return False
 
     # 构建正确的 API 端点
@@ -4867,7 +4918,7 @@ def send_to_slack(
                 )
                 return False
         except Exception as e:
-            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{e}")
+            print(f"{log_prefix}第 {i}/{len(batches)} 批次发送出错 [{report_type}]：{describe_error(e)}")
             return False
 
     print(f"{log_prefix}所有 {len(batches)} 批次发送完成 [{report_type}]")
