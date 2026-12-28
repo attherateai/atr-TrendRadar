@@ -9,6 +9,11 @@ from typing import Any, Optional
 from threading import Lock
 
 
+# 缓存条目上限，以及条目的最长保留时间（秒，等于调用方使用的最大 TTL）
+MAX_ENTRIES = 128
+MAX_AGE = 3600
+
+
 class CacheService:
     """缓存服务类"""
 
@@ -33,6 +38,8 @@ class CacheService:
             if key in self._cache:
                 # 检查是否过期
                 if time.time() - self._timestamps[key] < ttl:
+                    # 移到末尾，标记为最近使用
+                    self._cache[key] = self._cache.pop(key)
                     return self._cache[key]
                 else:
                     # 已过期，删除缓存
@@ -48,9 +55,17 @@ class CacheService:
             key: 缓存键
             value: 缓存值
         """
+        self.cleanup_expired(ttl=MAX_AGE)
         with self._lock:
+            self._cache.pop(key, None)
             self._cache[key] = value
             self._timestamps[key] = time.time()
+
+            # 超出上限时淘汰最久未使用的条目
+            while len(self._cache) > MAX_ENTRIES:
+                oldest_key = next(iter(self._cache))
+                del self._cache[oldest_key]
+                del self._timestamps[oldest_key]
 
     def delete(self, key: str) -> bool:
         """

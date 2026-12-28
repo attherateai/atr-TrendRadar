@@ -48,7 +48,7 @@ class DataService:
             DataNotFoundError: 数据不存在
         """
         # 尝试从缓存获取
-        cache_key = f"latest_news:{','.join(platforms or [])}:{limit}:{include_url}"
+        cache_key = f"latest_news:{sorted(set(platforms or []))}:{limit}:{include_url}"
         cached = self.cache.get(cache_key, ttl=900)  # 15分钟缓存
         if cached:
             return cached
@@ -133,7 +133,7 @@ class DataService:
         """
         # 尝试从缓存获取
         date_str = target_date.strftime("%Y-%m-%d")
-        cache_key = f"news_by_date:{date_str}:{','.join(platforms or [])}:{limit}:{include_url}"
+        cache_key = f"news_by_date:{date_str}:{sorted(set(platforms or []))}:{limit}:{include_url}"
         cached = self.cache.get(cache_key, ttl=1800)  # 30分钟缓存
         if cached:
             return cached
@@ -591,8 +591,7 @@ class DataService:
 
         return {
             "system": {
-                "version": version,
-                "project_root": str(self.parser.project_root)
+                "version": version
             },
             "data": {
                 "total_storage": f"{total_storage / 1024 / 1024:.2f} MB",

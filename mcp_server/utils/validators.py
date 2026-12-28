@@ -7,10 +7,15 @@
 from datetime import datetime
 from typing import List, Optional
 import os
+import sys
 import yaml
 
 from .errors import InvalidParameterError
 from .date_parser import DateParser
+
+
+# 单次查询允许的最大天数
+MAX_DATE_RANGE_DAYS = 366
 
 
 def get_supported_platforms() -> List[str]:
@@ -36,7 +41,7 @@ def get_supported_platforms() -> List[str]:
             return [p['id'] for p in platforms if 'id' in p]
     except Exception as e:
         # 降级方案：返回空列表，允许所有平台
-        print(f"警告：无法加载平台配置 ({config_path}): {e}")
+        print(f"警告：无法加载平台配置 ({config_path}): {e}", file=sys.stderr)
         return []
 
 
@@ -73,8 +78,8 @@ def validate_platforms(platforms: Optional[List[str]]) -> List[str]:
 
     # 如果配置加载失败（supported_platforms为空），允许所有平台通过
     if not supported_platforms:
-        print("警告：平台配置未加载，跳过平台验证")
-        return platforms
+        print("警告：平台配置未加载，跳过平台验证", file=sys.stderr)
+        return list(dict.fromkeys(platforms))
 
     # 验证每个平台是否在配置中
     invalid_platforms = [p for p in platforms if p not in supported_platforms]
@@ -84,7 +89,7 @@ def validate_platforms(platforms: Optional[List[str]]) -> List[str]:
             suggestion=f"支持的平台（来自config.yaml）: {', '.join(supported_platforms)}"
         )
 
-    return platforms
+    return list(dict.fromkeys(platforms))
 
 
 def validate_limit(limit: Optional[int], default: int = 20, max_limit: int = 1000) -> int:
@@ -177,6 +182,12 @@ def validate_date_range(date_range: Optional[dict]) -> Optional[tuple]:
         raise InvalidParameterError(
             "开始日期不能晚于结束日期",
             suggestion=f"start: {start_str}, end: {end_str}"
+        )
+
+    if (end_date - start_date).days >= MAX_DATE_RANGE_DAYS:
+        raise InvalidParameterError(
+            f"日期范围不能超过 {MAX_DATE_RANGE_DAYS} 天",
+            suggestion="请缩小日期范围，或分多次查询"
         )
 
     # 检查日期是否在未来
